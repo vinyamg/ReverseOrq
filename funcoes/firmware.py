@@ -9,7 +9,6 @@ FS_MARKERS = ("filesystem", "squashfs", "jffs2", "cramfs", "romfs", "ubifs", "ya
               "cpio archive", "u-boot", "uimage", "device tree", "root file system")
 
 def candidate(path, size):
-    """Heurística simples para decidir se vale tentar tratar o arquivo como firmware."""
     return path.suffix.lower() in EXTENSIONS or size >= MIN_SIZE
 
 def parse_signatures(text):
@@ -31,7 +30,7 @@ def extract_cmd(exe, target, dest, recursive=True, as_root=False):
     if recursive:
         cmd.append("-M")
     if as_root:
-        cmd.append("--run-as=root")   # o binwalk recusa chamar extratores externos como root sem isso
+        cmd.append("--run-as=root")
     cmd += ["-C", str(dest), str(target)]
     return cmd
 
@@ -39,8 +38,6 @@ ROOT_HINTS = {"etc", "bin", "sbin", "usr", "lib", "lib32", "lib64", "var", "dev"
               "www", "opt", "mnt", "home", "root"}
 
 def find_rootfs(base, max_depth=6):
-    """Acha, por heurística, a pasta que mais parece a raiz de um sistema de arquivos Linux.
-    Pode errar em estruturas incomuns ou escolher um carving parcial; confira o caminho no relatório."""
     if not base.is_dir():
         return None, 0
     best, best_score = None, 1
@@ -103,8 +100,6 @@ def _passwd_findings(root, add):
             add("MEDIUM", f"Conta '{name}' usa um formato de hash antigo (DES/crypt, sem $id$)", loc)
 
 def audit_rootfs(root, max_items=250):
-    """Checagens manuais comuns em firmware. Achados de permissão (SUID, gravável por
-    todos) só valem se a extração preservou os bits originais (rodando como root)."""
     found = []
     def add(sev, title, where=""):
         if len(found) < max_items:
@@ -151,7 +146,6 @@ PRIORITY_NAMES = {"httpd", "uhttpd", "boa", "lighttpd", "mini_httpd", "dropbear"
                    "utelnetd", "ftpd", "tftpd", "upnpd", "miniupnpd", "wpa_supplicant", "hostapd", "cgibin"}
 
 def list_elf_binaries(root, limit=200):
-    """Lista executáveis ELF da extração, priorizando serviços conhecidos e os maiores."""
     found = []
     for dirpath, _, filenames in os.walk(root):
         for n in filenames:

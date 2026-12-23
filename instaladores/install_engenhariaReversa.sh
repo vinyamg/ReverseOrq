@@ -1,13 +1,4 @@
-
 #!/usr/bin/env bash
-
-# =====================================================
-# SECURITY LAB INSTALLER
-# Kali Linux / Debian 64-bit
-#
-# Semgrep | Trivy | Gitleaks
-# Syft | Grype | Ghidra
-# =====================================================
 
 set -Eeuo pipefail
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""reorch - orquestrador de engenharia reversa (análise ESTÁTICA: o alvo nunca é executado)."""
+
 import argparse, hashlib, json, math, os, re, shutil, signal, subprocess, sys, tempfile, time, zipfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
@@ -18,7 +18,6 @@ BINARY = NATIVE | {"apk", "jar", "dex", "class", "pyc", "desconhecido"}
 ANY = BINARY | {"dir", "firmware"}
 MACHINE = NATIVE | {"desconhecido"}
 
-# Pastas geradas ou de terceiros, ignoradas na análise de código de um projeto
 EXCLUDES = ["node_modules", ".git", "dist", "build", ".next", "coverage", "vendor", ".venv", "venv", "__pycache__"]
 LOCKFILES = ("package-lock.json", "yarn.lock", "pnpm-lock.yaml")
 
@@ -68,7 +67,7 @@ def find_ghidra():
 def which(binary):
     if binary == "ghidra":
         return find_ghidra()
-    if binary.startswith("py:"):      # biblioteca Python instalada em um venv próprio
+    if binary.startswith("py:"):
         _, venv, module = binary.split(":")
         if module == "json" and not (os.environ.get("MOBSF_URL") and os.environ.get("MOBSF_APIKEY")):
             return None               # MobSF só roda com o servidor configurado
@@ -87,7 +86,7 @@ def which(binary):
 
 def java_env():
     env = dict(os.environ)
-    cfg = Path("/etc/profile.d/java25.sh")   # criado pelo seu instalador
+    cfg = Path("/etc/profile.d/java25.sh")
     if cfg.is_file():
         m = re.search(r"JAVA_HOME='([^']+)'", cfg.read_text())
         if m:
@@ -124,7 +123,6 @@ def detect(path):
     return "firmware" if firmware.candidate(path, path.stat().st_size) else "desconhecido"
 
 def file_info(path):
-    """Hashes, entropia e IOCs, lendo em blocos."""
     hashes = {n: hashlib.new(n) for n in ("md5", "sha1", "sha256")}
     freq, iocs, tail, size = Counter(), {"url": set(), "ipv4": set(), "email": set()}, b"", 0
     rx = {"url": rb"https?://[\w\-.:/?=&%#~+@]{4,200}",
@@ -170,7 +168,6 @@ TOOLS = {
 }
 
 def kill(proc):
-    """Encerra a ferramenta e os processos filhos dela."""
     try:
         os.killpg(proc.pid, signal.SIGKILL)
     except ProcessLookupError:
@@ -192,8 +189,6 @@ class Run:
         (self.code / "retdec").mkdir()
 
     def fs_root(self):
-        """Raiz usada pelas ferramentas de código: a pasta do projeto, ou o sistema de
-        arquivos extraído de um firmware, quando ele foi encontrado."""
         if self.kind == "dir":
             return self.target
         if self.kind == "firmware" and self.firmware_root:
@@ -201,22 +196,18 @@ class Run:
         return None
 
     def source_dir(self):
-        """Onde as ferramentas de código procuram: o projeto, o rootfs de um firmware
-        extraído, ou o que foi descompilado."""
         root = self.fs_root()
         if root:
             return root
         return self.code if any(p.is_file() for p in self.code.rglob("*")) else None
 
     def excluded(self):
-        """Só vale para projetos e rootfs; código descompilado é sempre analisado por inteiro."""
         if not self.fs_root():
             return []
         base = [] if self.args.include_all else EXCLUDES
         return base + [x for x in self.args.exclude.split(",") if x]
 
     def dep_excluded(self):
-        """node_modules só sai do inventário se houver lockfile, para não perder dependências."""
         base = self.fs_root() or self.target
         lock = any((base / f).is_file() for f in LOCKFILES)
         return [d for d in self.excluded() if d != "node_modules" or lock]
@@ -313,14 +304,11 @@ class Run:
         tmp = Path(tempfile.mkdtemp(dir=CACHE_DIR))
         self.copy(name, self.out, tmp)
         try:
-            tmp.rename(entry)            # entrada só aparece quando está completa
+            tmp.rename(entry)
         except OSError:
             shutil.rmtree(tmp, ignore_errors=True)
 
     def prepare_firmware(self):
-        """Roda a assinatura e, se parecer firmware, a extração do binwalk; depois localiza
-        o rootfs e faz a auditoria e a lista de binários. Síncrono: as demais ferramentas
-        dependem do que sai daqui."""
         status = {}
         exe = which("binwalk")
         if not exe:
@@ -474,7 +462,6 @@ def hardening(text):
             "Canary": "__stack_chk_fail" in text}
 
 def collect(run):
-    """Normaliza as saídas em uma lista única de achados."""
     r, found = run.raw, []
     def add(tool, severity, title, where=""):
         found.append({"ferramenta": tool, "severidade": severity.upper(), "titulo": title, "local": where})
@@ -645,7 +632,6 @@ def scan(args):
     print(f"\n{len(findings)} achados em {time.time() - began:.0f}s. Relatório: {out / 'report.md'}")
     if run.cancelled:
         return 130
-    # 0 = sem achados graves, 1 = achados HIGH/CRITICAL, 2 = alguma ferramenta falhou
     if any(s["status"] in ("erro", "timeout") for s in status.values()):
         return 2
     return int(any(f["severidade"] in ("HIGH", "CRITICAL") for f in findings))

@@ -1,5 +1,3 @@
-"""Gera o report.html: um painel autocontido (sem CDN, funciona offline) com os achados
-e o trecho de código em volta de cada linha apontada por uma ferramenta."""
 import html
 from pathlib import Path
 
@@ -13,7 +11,6 @@ MAX_LINE_CHARS = 400
 
 
 def _bases(run):
-    """Pastas candidatas para resolver um caminho relativo citado por uma ferramenta."""
     out = []
     for b in (run.source_dir(), run.target if run.kind == "dir" else None,
               run.firmware_root, run.code, run.target.parent):
@@ -23,7 +20,6 @@ def _bases(run):
 
 
 def _resolve(local, bases):
-    """'src/app.js:75' -> (caminho real, 75). Sem ':<número>' no final, não há linha."""
     if not local:
         return None, None
     path_part, sep, tail = local.rpartition(":")
@@ -49,7 +45,6 @@ def _is_text(path, probe=8192):
 
 
 class SnippetCache:
-    """Evita reler o mesmo arquivo para cada achado que aponta para ele."""
     def __init__(self, bases):
         self.bases, self.cache = bases, {}
 
