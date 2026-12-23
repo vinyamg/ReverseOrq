@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-from Github_projetos.ReverseOrq.funcoes import htmlreport, firmware, extras
+from funcoes import htmlreport, firmware, extras
 
 VERSION = "3.0"   # entra na chave do cache
 CACHE_DIR = Path("~/.cache/reorch").expanduser()
