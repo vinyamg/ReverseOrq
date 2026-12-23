@@ -1,5 +1,3 @@
-"""Suporte a firmware: heurística de deteção, comando de extração do binwalk e
-auditoria do sistema de arquivos extraído. Nada aqui executa o firmware."""
 import os, re, stat
 from pathlib import Path
 

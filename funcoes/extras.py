@@ -1,4 +1,3 @@
-"""Ferramentas adicionais do reorch: comandos, scripts auxiliares e leitura de resultados."""
 import json, os, re, sys
 
 NATIVE = {"elf", "pe", "dotnet", "macho"}
