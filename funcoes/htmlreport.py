@@ -194,7 +194,7 @@ TEMPLATE = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>reorch — {titulo}</title>
+<title>ReverseOrq — {titulo}</title>
 <style>
 :root {{
   --bg: #11161c; --bg2: #161c24; --border: #262e38; --text: #d7dde5; --dim: #8a94a1; --accent: #5fb3b0;
@@ -302,7 +302,7 @@ footer {{ color: var(--dim); font-size: 12px; margin-top: 40px; border-top: 1px 
   </table>
 </section>
 
-<footer>Gerado pelo reorch. Análise estática: o alvo não foi executado.</footer>
+<footer>Gerado pelo ReverseOrq. Análise estática: o alvo não foi executado.</footer>
 </main>
 <script>
 (function() {{
