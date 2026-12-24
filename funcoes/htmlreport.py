@@ -1,4 +1,5 @@
 import html
+from collections import Counter
 from pathlib import Path
 
 SEVERITY_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "NEGLIGIBLE", "INFO", "UNKNOWN"]
@@ -8,6 +9,8 @@ SEVERITY_COLOR = {"CRITICAL": "#ff6b6b", "HIGH": "#ff9f55", "MEDIUM": "#f4d35e",
                    "LOW": "#6ea8fe", "NEGLIGIBLE": "#8a94a1", "INFO": "#8a94a1", "UNKNOWN": "#8a94a1"}
 MAX_FILE_BYTES = 2_000_000
 MAX_LINE_CHARS = 400
+MAX_SNIPPETS = 3
+MAX_LOCATIONS = 50
 
 
 def _bases(run):
@@ -87,29 +90,78 @@ def _code_block(rows):
     return f'<pre class="code">{body}</pre>'
 
 
-def _finding_card(idx, f, cache, context, run_root):
-    sev = f["severidade"] if f["severidade"] in SEVERITY_ORDER else "UNKNOWN"
-    rows, path = cache.get(f.get("local", ""), context)
+def _group(findings):
+    groups = {}
+    for f in findings:
+        key = (f["severidade"], f["ferramenta"], f["titulo"])
+        groups.setdefault(key, []).append(f)
+    return list(groups.items())
+
+
+def _snippet(local, cache, context, run_root):
+    rows, path = cache.get(local, context)
+    if not rows:
+        return ""
+    try:
+        shown = path.relative_to(run_root)
+    except ValueError:
+        shown = path
+    line = next(r["n"] for r in rows if r["alvo"])
+    return f'<div class="snippet"><div class="snippet-path">{_esc(shown)}:{line}</div>{_code_block(rows)}</div>'
+
+
+def _origin_block(local, o):
+    from .origem import LABEL
+    steps = "".join(f'<li><code>{_esc(s["local"])}</code> <code>{_esc(s["codigo"])}</code></li>' for s in o["passos"])
+    return f'<h3>Origem em {_esc(local)}: {LABEL[o["classe"]]} ({_esc(o["metodo"])})</h3><ul class="sig">{steps}</ul>'
+
+
+def _finding_card(key, items_, cache, context, run_root):
+    from .origem import LABEL, RANK
+    locals_ = [f.get("local", "") for f in items_]
+    origins = {f.get("local", ""): f["origem"] for f in items_ if "origem" in f}
+    ranked = sorted(origins.items(), key=lambda x: RANK.index(x[1]["classe"]))
+    chip = f'<span class="tool">Origem: {LABEL[ranked[0][1]["classe"]]}</span>' if ranked else ""
+    severity, tool, title = key
+    sev = severity if severity in SEVERITY_ORDER else "UNKNOWN"
+    total, places = len(locals_), Counter(x for x in locals_ if x)
+    first = next(iter(places), "")
+    where = _esc(first) or '<span class="dim">—</span>'
+    if len(places) > 1:
+        where += f" e mais {len(places) - 1}"
+    count = f'<span class="count">{total}×</span>' if total > 1 else ""
+
+    snippets = []
+    for local in places:
+        if code := _snippet(local, cache, context, run_root):
+            snippets.append(code)
+            if len(snippets) == MAX_SNIPPETS:
+                break
+    body = "".join(snippets) or '<p class="dim">Sem trecho de código para este achado.</p>'
+
+    body += "".join(_origin_block(*x) for x in ranked[:MAX_SNIPPETS])
+
+    if len(places) > 1:
+        items = "".join(f'<li><code>{_esc(x)}</code>{f" ({n}×)" if n > 1 else ""}</li>'
+                        for x, n in list(places.items())[:MAX_LOCATIONS])
+        if len(places) > MAX_LOCATIONS:
+            items += f"<li>+ {len(places) - MAX_LOCATIONS} locais (ver report.json)</li>"
+        body += f'<h3>Locais ({len(places)})</h3><ul class="sig">{items}</ul>'
+
     open_attr = " open" if sev in ("CRITICAL", "HIGH") else ""
-    where = _esc(f.get("local", "")) or "<span class=\"dim\">—</span>"
-    code_html = ""
-    if rows:
-        try:
-            shown = path.relative_to(run_root)
-        except ValueError:
-            shown = path
-        code_html = f'<div class="snippet"><div class="snippet-path">{_esc(shown)}</div>{_code_block(rows)}</div>'
-    body = f'''<details class="finding sev-{sev}"{open_attr} data-sev="{sev}"
-        data-text="{_esc((f['ferramenta'] + ' ' + f['titulo'] + ' ' + f.get('local', '')).lower())}">
+    search = _esc(" ".join([tool, title, *places, *(LABEL[o["classe"]] for o in origins.values())]).lower())
+    return f'''<details class="finding sev-{sev}" style="--c:{SEVERITY_COLOR[sev]}"{open_attr} data-sev="{sev}"
+        data-text="{search}">
       <summary>
-        <span class="badge" style="--c:{SEVERITY_COLOR[sev]}">{SEVERITY_LABEL[sev]}</span>
-        <span class="tool">{_esc(f['ferramenta'])}</span>
-        <span class="title">{_esc(f['titulo'])}</span>
+        <span class="badge">{SEVERITY_LABEL[sev]}</span>
+        <span class="tool">{_esc(tool)}</span>
+        <span class="title">{_esc(title)}</span>
+        {count}
+        {chip}
         <span class="where">{where}</span>
       </summary>
-      <div class="finding-body">{code_html or '<p class="dim">Sem trecho de código para este achado.</p>'}</div>
+      <div class="finding-body">{body}</div>
     </details>'''
-    return body
 
 
 def build(run, info, hard, status, findings):
@@ -117,7 +169,8 @@ def build(run, info, hard, status, findings):
     context = getattr(args, "html_context", 4)
     max_items = getattr(args, "html_max_findings", 300)
     ordered = sorted(findings, key=lambda f: _severity_rank(f.get("severidade", "UNKNOWN")))
-    shown, rest = ordered[:max_items], len(ordered) - max_items
+    groups = _group(ordered)
+    shown, rest = groups[:max_items], len(groups) - max_items
     cache = SnippetCache(_bases(run))
 
     counts = {s: 0 for s in SEVERITY_ORDER}
@@ -169,11 +222,11 @@ def build(run, info, hard, status, findings):
         f'<td>{s.get("segundos", "")}</td><td><code>{_esc(s.get("log", ""))}</code></td></tr>'
         for n, s in status.items())
 
-    findings_html = "".join(_finding_card(i, f, cache, context, run.out) for i, f in enumerate(shown))
+    findings_html = "".join(_finding_card(key, items_, cache, context, run.out) for key, items_ in shown)
     if not findings:
         findings_html = '<p class="dim">Nenhum achado normalizado.</p>'
     elif rest > 0:
-        findings_html += f'<p class="dim">+ {rest} achados adicionais (apenas no report.md / report.json).</p>'
+        findings_html += f'<p class="dim">+ {rest} grupos adicionais (ver report.json).</p>'
 
     return TEMPLATE.format(
         titulo=_esc(run.target.name), alvo=_esc(run.target), tipo=_esc(run.kind),
@@ -186,6 +239,7 @@ def build(run, info, hard, status, findings):
         findings=findings_html,
         exec_rows=exec_rows,
         total=len(findings),
+        grupos=len(groups),
     )
 
 
@@ -254,8 +308,10 @@ table.plain th {{ color: var(--dim); font-weight: 600; }}
 .finding .badge {{ color: var(--c); border: 1px solid var(--c); border-radius: 3px; padding: 1px 6px; font-size: 11px; flex: none; }}
 .finding .tool {{ color: var(--dim); font-size: 12px; flex: none; }}
 .finding .title {{ font-weight: 550; }}
+.finding .count {{ font-size: 12px; font-weight: 650; }}
 .finding .where {{ color: var(--dim); font-size: 12px; margin-left: auto; }}
 .finding-body {{ border-top: 1px solid var(--border); padding: 10px 12px; }}
+.snippet + .snippet {{ margin-top: 10px; }}
 .snippet-path {{ color: var(--dim); font-size: 12px; margin-bottom: 6px; }}
 pre.code {{ margin: 0; overflow-x: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; }}
 .ln {{ display: flex; padding: 0 10px; white-space: pre; }}
@@ -283,7 +339,7 @@ footer {{ color: var(--dim); font-size: 12px; margin-top: 40px; border-top: 1px 
 {fw_section}
 
 <section>
-  <h2>Achados ({total})</h2>
+  <h2>Achados ({total} ocorrências em {grupos} grupos)</h2>
   <div class="toolbar">
     <input id="busca" type="text" placeholder="Buscar por ferramenta, título ou caminho...">
     <button id="abrirTudo">Abrir tudo</button>

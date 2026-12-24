@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-from funcoes import htmlreport, firmware, extras
+from funcoes import htmlreport, firmware, extras, origem
 
 VERSION = "3.0"   # entra na chave do cache
 CACHE_DIR = Path("~/.cache/reorch").expanduser()
@@ -487,6 +487,7 @@ def collect(run):
         add("capa", "INFO", rule)
     extras.findings(r, load, add)
     found.extend(run.firmware_findings)
+    origem.annotate(run, found)
     return found
 
 def write_report(run, info, status):
@@ -529,8 +530,17 @@ def write_report(run, info, status):
     md += ["", "## Resumo por severidade", ""]
     md += [f"- {s}: {n}" for s, n in Counter(f["severidade"] for f in findings).items()] or ["Nenhum achado normalizado."]
     if findings:
-        md += ["", "## Achados (até 200)", "", "| Severidade | Ferramenta | Achado | Local |", "|---|---|---|---|"]
-        md += [f'| {f["severidade"]} | {f["ferramenta"]} | {cell(f["titulo"])} | {cell(f["local"])} |' for f in findings[:200]]
+        md += ["", "## Achados (até 200)", "", "| Severidade | Ferramenta | Achado | Local | Origem |", "|---|---|---|---|---|"]
+        md += [f'| {f["severidade"]} | {f["ferramenta"]} | {cell(f["titulo"])} | {cell(f["local"])} | {origem.LABEL.get(f.get("origem", {}).get("classe"), "")} |' for f in findings[:200]]
+        traced = sorted((f for f in findings if "origem" in f), key=lambda f: origem.RANK.index(f["origem"]["classe"]))
+        if traced:
+            md += ["", "## Origem dos dados (até 50)", "",
+                   "_Pista para triagem. \"Valor fixo\" não garante que o achado seja seguro._"]
+        for f in traced[:50]:
+            o = f["origem"]
+            md += ["", f'### {cell(f["titulo"])} em {cell(f["local"])}', "",
+                   f'{origem.LABEL[o["classe"]]} ({o["metodo"]})', ""]
+            md += [f'- `{cell(s["local"])}`: `{cell(s["codigo"])}`' for s in o["passos"]]
     for kind, values in info.get("iocs", {}).items():
         if values:
             md += ["", f"## Indicadores: {kind}", ""] + [f"- `{cell(v)}`" for v in values[:30]]
