@@ -1,3 +1,4 @@
+"""Rastreia a origem do dado que chega ao sink. A heurística é uma pista para triagem, não uma prova."""
 import json, re
 from pathlib import Path
 from . import htmlreport
@@ -107,7 +108,7 @@ def _trace(lines, at, shown):
             "passos": [{"local": f"{shown}:{i + 1}", "codigo": lines[i].strip()[:200]} for i in sorted(steps)]}
 
 
-def _codeql(path, read):
+def _codeql(path, read, prefix=""):
     try:
         runs = json.loads(path.read_text(errors="replace")).get("runs", [])
     except (OSError, ValueError):
@@ -119,11 +120,11 @@ def _codeql(path, read):
             steps = []
             for item in flow:
                 loc = item["location"]["physicalLocation"]
-                uri, n = loc["artifactLocation"]["uri"], loc["region"]["startLine"]
+                uri, n = prefix + loc["artifactLocation"]["uri"], loc["region"]["startLine"]
                 lines = read(f"{uri}:{n}")[0]
                 steps.append({"local": f"{uri}:{n}", "codigo": lines[n - 1].strip()[:200] if lines else ""})
             sink = result["locations"][0]["physicalLocation"]
-            key = f'{sink["artifactLocation"]["uri"]}:{sink["region"]["startLine"]}'
+            key = f'{prefix}{sink["artifactLocation"]["uri"]}:{sink["region"]["startLine"]}'
         except (KeyError, IndexError):
             continue
         external = any(SOURCE.search(s["codigo"]) for s in steps[:1])
@@ -146,6 +147,7 @@ def annotate(run, findings):
         return (lines, n, path) if 1 <= n <= len(lines) else (None, None, None)
 
     flows = _codeql(run.raw / "codeql.json", read)
+    flows.update(_codeql(run.raw / "codeql-js.json", read, f'{run.raw.parent / "decompiled" / "js"}/'))
     for f in findings:
         if f["ferramenta"] not in TOOLS:
             continue

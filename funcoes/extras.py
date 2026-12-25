@@ -2,10 +2,13 @@ import json, os, re, sys
 
 NATIVE = {"elf", "pe", "dotnet", "macho"}
 DOCS = {"pdf", "office"}
-CODE = {"dir", "firmware", "elf", "pe", "dotnet", "macho", "apk", "jar", "dex", "class", "pyc", "desconhecido"}
+CODE = {"dir", "firmware", "elf", "pe", "dotnet", "macho", "apk", "jar", "dex", "class", "pyc", "desconhecido", "js"}
 
 # nome: (binário ou py:venv:módulo, fase, tipos, perfil)
 TOOLS = {
+    "gitleaks-js": ("gitleaks", 2, {"dir", "firmware"}, "quick"),
+    "codeql-js": ("codeql", 2, {"dir", "firmware"}, "deep"),
+    "jsdeob": ("js", 1, {"js", "dir", "firmware"}, "quick"),
     "checksec": ("checksec", 1, {"elf"}, "quick"),
     "diec": ("diec", 1, NATIVE, "quick"),
     "pefile": ("py:libs:pefile", 1, {"pe", "dotnet"}, "quick"),
@@ -32,7 +35,7 @@ TOOLS = {
     "codeql": ("codeql", 2, CODE, "deep"),
 }
 JSON_STDOUT = {"capa", "floss", "checksec", "diec", "apkid", "osv-scanner", "checkov"}
-OK_CODES = {"gitleaks": (1,), "upx": (1, 2), "bandit": (1,), "osv-scanner": (1, 128), "checkov": (1,), "mraptor": (2, 20)}
+OK_CODES = {"gitleaks": (1,), "gitleaks-js": (1,), "upx": (1, 2), "bandit": (1,), "osv-scanner": (1, 128), "checkov": (1,), "mraptor": (2, 20)}
 # Só ferramentas pesadas cujo resultado depende apenas do arquivo (bases de CVE e regras mudam)
 CACHE = {"ghidra": "ghidra.c", "radare2": None, "objdump": None, "capa": None, "floss": None,
          "jadx": "jadx", "apktool": "apktool", "ilspy": "ilspy", "angr": None, "retdec": "retdec",
@@ -108,6 +111,9 @@ def command(run, name, exe, tmp):
     if name in scripts:
         return [exe, "-c", scripts[name], t, out]
     skip, offline = run.excluded(), run.args.skip_db_update
+    if name == "jsdeob":
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jsdeob.py")
+        return [sys.executable, script, t, str(c / "js"), ",".join(skip)]
     args = {
         "checksec": ["--output=json", f"--file={t}"],
         "diec": ["-j", t],
@@ -128,8 +134,11 @@ def command(run, name, exe, tmp):
         "dependency-check": ["--scan", src, "--format", "JSON", "--out", out,
                              *(["--noupdate"] if offline else [])],
     }
-    if name == "codeql":
-        return [sys.executable, "-c", CODEQL, exe, src, str(tmp / "db"), out, n]
+    if name in ("codeql", "codeql-js"):
+        source = str(c / "js") if name == "codeql-js" else src
+        return [sys.executable, "-c", CODEQL, exe, source, str(tmp / "db"), out, n]
+    if name == "gitleaks-js":
+        return [exe, "dir", "--redact", "--report-format", "json", "--report-path", out, str(c / "js")]
     return [exe, *args[name]] if name in args else None
 
 def pyc_unsupported(run, name):
@@ -157,11 +166,11 @@ def findings(raw, load, add):
     for d in load(raw / "dependency-check.json", {}).get("dependencies", []):
         for v in d.get("vulnerabilities", []):
             add("dependency-check", v.get("severity", "UNKNOWN"), v["name"], d.get("fileName", ""))
-    for run in load(raw / "codeql.json", {}).get("runs", []):
-        for x in run.get("results", []):
+    for file, prefix in (("codeql.json", ""), ("codeql-js.json", f'{raw.parent / "decompiled" / "js"}/')):
+        for x in (x for run in load(raw / file, {}).get("runs", []) for x in run.get("results", [])):
             loc = (x.get("locations") or [{}])[0].get("physicalLocation", {})
             add("codeql", {"error": "HIGH", "note": "LOW"}.get(x.get("level"), "MEDIUM"), x.get("ruleId", "?"),
-                f'{loc.get("artifactLocation", {}).get("uri", "")}:{loc.get("region", {}).get("startLine", "")}')
+                f'{prefix}{loc.get("artifactLocation", {}).get("uri", "")}:{loc.get("region", {}).get("startLine", "")}')
     for f in load(raw / "apkid.json", {}).get("files", []):
         for category, matches in f.get("matches", {}).items():
             for m in matches:

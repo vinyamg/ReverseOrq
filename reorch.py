@@ -15,7 +15,7 @@ VENVS = Path("~/.local/share/reorch").expanduser()
 
 NATIVE = {"elf", "pe", "dotnet", "macho"}
 BINARY = NATIVE | {"apk", "jar", "dex", "class", "pyc", "desconhecido"}
-ANY = BINARY | {"dir", "firmware"}
+ANY = BINARY | {"dir", "firmware", "js"}
 MACHINE = NATIVE | {"desconhecido"}
 
 EXCLUDES = ["node_modules", ".git", "dist", "build", ".next", "coverage", "vendor", ".venv", "venv", "__pycache__"]
@@ -67,6 +67,8 @@ def find_ghidra():
 def which(binary):
     if binary == "ghidra":
         return find_ghidra()
+    if binary == "js":
+        return sys.executable if which("webcrack") or which("js-deobfuscator") else None
     if binary.startswith("py:"):
         _, venv, module = binary.split(":")
         if module == "json" and not (os.environ.get("MOBSF_URL") and os.environ.get("MOBSF_APIKEY")):
@@ -118,6 +120,8 @@ def detect(path):
         if "AndroidManifest.xml" in names: return "apk"
         if "[Content_Types].xml" in names: return "office"
         if any(n.endswith(".class") for n in names): return "jar"
+    if path.suffix.lower() in (".js", ".mjs", ".cjs"):
+        return "js"
     if path.suffix == ".pyc":
         return "pyc"
     return "firmware" if firmware.candidate(path, path.stat().st_size) else "desconhecido"
@@ -247,6 +251,8 @@ class Run:
         if name == "yara":
             target = self.yara_target()
             return [exe, "-w", "-s", "-p", n, *target[:-1], str(self.yara_index()), target[-1]]
+        deob = c / "js"
+        extra_js = [str(deob)] if deob.is_dir() and src != str(c) else []
         return [exe, *{
             "file": ["-b", t],
             "exiftool": ["-json", t],
@@ -266,7 +272,8 @@ class Run:
                      *[a for d in self.dep_excluded() for a in ("--exclude", f"**/{d}/**")]],
             "semgrep": ["scan", "--config", self.args.semgrep_config, "--no-git-ignore", "--jobs", n,
                         *[a for d in self.excluded() for a in ("--exclude", d)],
-                        "--json", "--output", str(r / "semgrep.json"), src],
+                        *(["--max-target-bytes", "5MB"] if deob.is_dir() else []),
+                        "--json", "--output", str(r / "semgrep.json"), src, *extra_js],
             "trivy": ["fs", "--scanners", "vuln,misconfig,secret", "--format", "json", "--parallel", n,
                       *[a for d in self.dep_excluded() for a in ("--skip-dirs", f"**/{d}")],
                       *(["--skip-db-update", "--skip-check-update"] if offline else []),
@@ -399,6 +406,8 @@ class Run:
             return {"status": "pulado", "motivo": "sem código para analisar"}
         if name == "grype" and not (self.raw / "sbom.json").is_file():
             return {"status": "pulado", "motivo": "sem SBOM"}
+        if name.endswith("-js") and (not (self.code / "js").is_dir() or self.source_dir() == self.code):
+            return {"status": "pulado", "motivo": "sem JS desofuscado à parte"}
         if extras.pyc_unsupported(self, name):
             return {"status": "pulado", "motivo": "versão de bytecode não suportada"}
         entry = self.cache_entry(name, exe)
@@ -472,7 +481,7 @@ def collect(run):
         for key, label in (("Vulnerabilities", "VulnerabilityID"), ("Misconfigurations", "ID"), ("Secrets", "RuleID")):
             for x in res.get(key) or []:
                 add("trivy", x.get("Severity", "UNKNOWN"), x.get(label, "?"), res.get("Target", ""))
-    for x in load(r / "gitleaks.json", []):
+    for x in [*load(r / "gitleaks.json", []), *load(r / "gitleaks-js.json", [])]:
         add("gitleaks", "HIGH", x["RuleID"], f'{x["File"]}:{x["StartLine"]}')
     for x in load(r / "grype.json", {}).get("matches", []):
         v, a = x["vulnerability"], x["artifact"]
@@ -579,8 +588,8 @@ def scan(args):
     if unknown := (only | skip) - TOOLS.keys():
         sys.exit(f"Ferramenta desconhecida: {', '.join(sorted(unknown))}")
     chosen = [n for n, (_, _, kinds, profile) in TOOLS.items()
-              if kind in kinds and n not in skip
-              and (n in only if only else LEVEL[profile] <= LEVEL[args.profile])]
+              if kind in kinds and n.removesuffix("-js") not in skip and n not in skip
+              and (n in only or n.removesuffix("-js") in only if only else LEVEL[profile] <= LEVEL[args.profile])]
     print(color(34, f"Alvo: {target}\nTipo: {kind}\nSaída: {out}\n"))
     info = {} if kind == "dir" else file_info(target)
     run.sha = info.get("sha256")
@@ -610,6 +619,8 @@ def scan(args):
             return {"syft"} & set(chosen)
         if TOOLS[name][1] == 2 and kind != "dir":   # espera a descompilação
             return {n for n in chosen if TOOLS[n][1] == 1}
+        if name == "semgrep" or name.endswith("-js"):   # esperam o JS desofuscado
+            return {"jsdeob"} & set(chosen)
         return set()
 
     slow = ["ghidra", "jadx", "angr", "retdec", "semgrep", "codeql", "syft"]   # as demoradas entram primeiro na fila

@@ -30,6 +30,15 @@ venv libs lief pefile
 venv androguard androguard
 venv angr angr
 
+# Desofuscação de JavaScript (o webcrack exige Node 22 ou 24)
+command -v npm >/dev/null || $SUDO apt-get install -y nodejs npm
+npm install -g --prefix "$HOME/.local" js-deobfuscator@1.1.7 || FALHAS+=("js-deobfuscator")
+if [[ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null)" =~ ^(22|24)$ ]]; then
+    npm install -g --prefix "$HOME/.local" webcrack@2.16.0 || FALHAS+=("webcrack")
+else
+    FALHAS+=("webcrack (instale o Node 22 ou 24 e rode: npm install -g --prefix ~/.local webcrack@2.16.0)")
+fi
+
 # URL do primeiro arquivo da última release que casa com a expressão
 asset() {
     curl -fsSL "https://api.github.com/repos/$1/releases/latest" |
